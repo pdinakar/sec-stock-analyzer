@@ -10,7 +10,6 @@ import yfinance as yf
 from matplotlib.ticker import FuncFormatter
 from utils.logging import logger
 
-
 def ticker_df(ticker, start, end):
     logger.info("---::",ticker,"::",start,"::",end)
     data = yf.Ticker(ticker) 
@@ -350,12 +349,43 @@ def create_charts(symbols):
     rolling_mean, upper_band, lower_band = bollinger_bands(df, window_size, num_std)
     #df = bollinger_price_bands(df)
     return draw_plots(df, symbols, stock_prices, rolling_mean, upper_band, lower_band, window_size)
+
+
+
+def plot_ev_heatmap(ev_sensitivity, ticker):
+
+    plt.figure(figsize=(11, 7))
+
+    sns.heatmap(
+        ev_sensitivity.astype(float) / 1e9,
+        annot=True,
+        fmt=".2f",
+        cmap="RdYlGn",
+        linewidths=0.5,
+        cbar_kws={
+            "label": "Enterprise Value ($ Billions)"
+        }
+    )
+
+    plt.title(
+        f"{ticker} - Enterprise Value Sensitivity Analysis",
+        fontsize=15
+    )
+
+    plt.xlabel("WACC")
+    plt.ylabel("Terminal Growth Rate")
+
+    plt.tight_layout()
+
+    return plt.gcf()
+
     
 if __name__ == "__main__":
-    symbols = ['RGTI', 'QBTS']
+    symbols = ['TGT']
     # set start and end dates
     start = datetime.datetime(2025, 5, 21)
     end = datetime.datetime(2026, 5, 21)
+    
     for symbol in symbols:
         df = ticker_df(symbol, start, end)
         period = 14

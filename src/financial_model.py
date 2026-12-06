@@ -28,11 +28,14 @@ def calculate_avg_revenue_growth(isdf):
 
     return cagr
 
-def forecast_income_stmt(isdf, bsdf, csdf):
+def forecast_income_stmt(isdf, bsdf, csdf,revenue_growth_override=None, operating_margin_override=None):
     start_year = max(isdf.data.columns.astype(int)) + 1
     end_year = start_year +5
     logger.info("----Start YR::", start_year, "::", end_year)
-    g=calculate_avg_revenue_growth(isdf)
+    if revenue_growth_override is not None:
+        g = float(revenue_growth_override)
+    else:
+        g = calculate_avg_revenue_growth(isdf)
     #depreciation_rate = 0.10
     tax_rate = 0.21
     # Default assumptions if historical values are unavailable
@@ -868,4 +871,3 @@ def forecast_cashflow_stmt(bsdf, isdf, csdf, isfdf, bs_forecast):
         logger.info("WARNING: Balance Sheet does not balance.")
 
     return forecast
-

@@ -25,12 +25,162 @@ from src.valuation import (
     calculate_fcff,
     calculate_roic,
 )
+
+from src.dcf_sensitivity import (
+    calculate_ev_sensitivity,
+    calculate_growth_margin_sensitivity,
+    calculate_scenario_fcff,
+    plot_sensitivity_heatmap
+)
+
+from src.financial_model import (
+    forecast_income_stmt,
+    forecast_balancesheet_stmt
+)
+
 from utils.logging import logger
 
 tickers = []
 model_name = "gpt-4o"
 
 sector_tickers = get_sp500_tickers()
+
+
+
+def run_sensitivity_analysis(
+    ticker,
+    isdf,
+    bsdf,
+    csdf,
+    wacc,
+    terminal_growth,
+    cash,
+    debt,
+    shares,
+    wacc_min,
+    wacc_max,
+    growth_min,
+    growth_max,
+    revenue_min,
+    revenue_max,
+    margin_min,
+    margin_max
+):
+
+    # Generate sensitivity ranges
+    wacc_range = np.linspace(
+        wacc_min, wacc_max, 7
+    )
+
+    growth_range = np.linspace(
+        growth_min, growth_max, 7
+    )
+
+    revenue_growth_range = np.linspace(
+        revenue_min, revenue_max, 7
+    )
+
+    operating_margin_range = np.linspace(
+        margin_min, margin_max, 7
+    )
+
+    # ------------------------------------------------
+    # 1. Generate base financial forecast
+    # ------------------------------------------------
+
+    forecast_is, avg_interest_rate = (
+        forecast_income_stmt(
+            isdf, bsdf, csdf
+        )
+    )
+
+    forecast_bs = forecast_balancesheet_stmt(
+        bsdf,
+        isdf,
+        forecast_is
+    )
+
+    base_fcff = calculate_scenario_fcff(
+        forecast_is,
+        forecast_bs
+    )
+
+    # ------------------------------------------------
+    # 2. WACC vs Terminal Growth
+    # ------------------------------------------------
+
+    ev_wacc, price_wacc = calculate_ev_sensitivity(
+        base_fcff,
+        wacc_range,
+        growth_range,
+        cash,
+        debt,
+        shares
+    )
+
+    # ------------------------------------------------
+    # 3. Revenue Growth vs Operating Margin
+    # ------------------------------------------------
+
+    ev_growth, price_growth = (
+        calculate_growth_margin_sensitivity(
+            isdf,
+            bsdf,
+            csdf,
+            wacc,
+            terminal_growth,
+            revenue_growth_range,
+            operating_margin_range,
+            cash,
+            debt,
+            shares
+        )
+    )
+
+    # ------------------------------------------------
+    # 4. Generate four heatmaps
+    # ------------------------------------------------
+
+    fig1 = plot_sensitivity_heatmap(
+        ev_wacc,
+        ticker,
+        "WACC vs Terminal Growth - EV",
+        "WACC",
+        "Terminal Growth",
+        "EV ($ Billions)"
+    )
+
+    fig2 = plot_sensitivity_heatmap(
+        price_wacc,
+        ticker,
+        "WACC vs Terminal Growth - Intrinsic Value",
+        "WACC",
+        "Terminal Growth",
+        "Value Per Share ($)",
+        scale=1
+    )
+
+    fig3 = plot_sensitivity_heatmap(
+        ev_growth,
+        ticker,
+        "Revenue Growth vs Operating Margin - EV",
+        "Revenue Growth",
+        "Operating Margin",
+        "EV ($ Billions)"
+    )
+
+    fig4 = plot_sensitivity_heatmap(
+        price_growth,
+        ticker,
+        "Revenue Growth vs Operating Margin - Intrinsic Value",
+        "Revenue Growth",
+        "Operating Margin",
+        "Value Per Share ($)",
+        scale=1
+    )
+
+    return fig1, fig2, fig3, fig4
+
 
 def get_valuation_data(ticker, bs, isdf, cs):
     """ 
@@ -186,7 +336,13 @@ def get_valuation_data(ticker, bs, isdf, cs):
         ]
     })
 
-    return valuation
+    return valuation, {
+        "cash": cash,
+        "debt": debt,
+        "shares": shares_outstanding,
+        "wacc": wacc,
+        "terminal_growth": terminal_growth_rate,
+    }
 
 def display_financial_statemnts(ticker, bs, isdf, cs):
     isf_df, _avg_int_rate = forecast_income_stmt(isdf, bs, cs)
@@ -249,7 +405,8 @@ def get_ratios(ticker):
     ratios = ratios.reset_index()
 
     logger.info(ratios)
-    valuation = get_valuation_data(ticker, bs, isdf, cs)
+    valuation, valuation_inputs = get_valuation_data(ticker, bs, isdf, cs)
+    sensitivity_data = {"isdf": isdf, "bsdf": bs,  "csdf": cs, **valuation_inputs,}
     idf, bdf, cdf = display_financial_statemnts(ticker, bs, isdf, cs)
     #valuation = get_valuation_data(ticker, bdf, idf, cdf)
 
@@ -276,7 +433,7 @@ def get_ratios(ticker):
     cdf = combined.T
     cdf.index.name = "cash Flow Statement"
     cdf = cdf.reset_index()
-    return ratios,valuation, idf, bdf, cdf
+    return ratios,valuation, idf, bdf, cdf, sensitivity_data
 
 def get_ai_opinion(ticker, model_name, ratio_df, val_df):
     logger.info("-----------------AI Opinion--------------------")
@@ -398,6 +555,52 @@ def update_tickers(sector):
         value=[]
     )
 
+def run_sensitivity_ui(
+    ticker,
+    sensitivity_data,
+    wacc,
+    terminal_growth,
+    wacc_min,
+    wacc_max,
+    growth_min,
+    growth_max,
+    revenue_min,
+    revenue_max,
+    margin_min,
+    margin_max,
+):
+
+    if not sensitivity_data:
+        raise gr.Error("Please load a ticker first.")
+
+    isdf = sensitivity_data["isdf"]
+    bsdf = sensitivity_data["bsdf"]
+    csdf = sensitivity_data["csdf"]
+
+    cash = sensitivity_data["cash"]
+    debt = sensitivity_data["debt"]
+    shares = sensitivity_data["shares"]
+
+    return run_sensitivity_analysis(
+            ticker,
+            isdf,
+            bsdf,
+            csdf,
+            wacc,
+            terminal_growth,
+            cash,
+            debt,
+            shares,
+            wacc_min,
+            wacc_max,
+            growth_min,
+            growth_max,
+            revenue_min,
+            revenue_max,
+            margin_min,
+            margin_max,
+        )
+
 def load_tickers(values):
     """Load selected tickers and calculate ratios for the first ticker."""
 
@@ -427,7 +630,8 @@ def next_chart(index):
             pd.DataFrame(),
             pd.DataFrame(),
             pd.DataFrame(),
-            None
+            None,
+            None,
         )
     
 
@@ -436,9 +640,9 @@ def next_chart(index):
     ticker = tickers[index]
 
     plot = create_charts(ticker)
-    ratio_data, valuation_data, idf, bdf, cdf = get_ratios(ticker)
+    ratio_data, valuation_data, idf, bdf, cdf, sensitivity_data = get_ratios(ticker)
     ai_notes = get_ai_opinion(ticker, model_name,ratio_data,valuation_data)
-    return plot, index, ticker, ratio_data, valuation_data, idf, bdf, cdf, ai_notes
+    return plot, index, ticker, ratio_data, valuation_data, idf, bdf, cdf, ai_notes, sensitivity_data
 
 
 def prev_chart(index):
@@ -453,7 +657,8 @@ def prev_chart(index):
             pd.DataFrame(),
             pd.DataFrame(),
             pd.DataFrame(),
-            None
+            None,
+            None,
         )
     
 
@@ -462,9 +667,9 @@ def prev_chart(index):
     ticker = tickers[index]
 
     plot = create_charts(ticker)
-    ratio_data,valuation_data, idf, bdf, cdf = get_ratios(ticker)
+    ratio_data,valuation_data, idf, bdf, cdf, sensitivity_data = get_ratios(ticker)
     ai_notes = get_ai_opinion(ticker, model_name,ratio_data,valuation_data)
-    return plot, index, ticker, ratio_data, valuation_data, idf, bdf, cdf, ai_notes
+    return plot, index, ticker, ratio_data, valuation_data, idf, bdf, cdf, ai_notes, sensitivity_data
 
 
 with gr.Blocks(title="Stock Dashboard") as demo:
@@ -480,6 +685,7 @@ with gr.Blocks(title="Stock Dashboard") as demo:
     # Keep application state local to the interface
     selected_tickers = gr.State([])
     state = gr.State(0)
+    sensitivity_state = gr.State(None)
 
     with gr.Row(equal_height=False):
 
@@ -623,6 +829,133 @@ with gr.Blocks(title="Stock Dashboard") as demo:
                 )
 
                 ai_notes = gr.Markdown(label="AI Analysis")
+            #-----------------------------------------------------
+            # Sensitivity Analysis
+            #-----------------------------------------------------
+            
+            with gr.Tab("Sensitivity Analysis"):
+
+                gr.Markdown(
+                    "## Enterprise Value Sensitivity Analysis"
+                )
+
+                gr.Markdown(
+                    "Evaluate valuation under different financial assumptions."
+                )
+
+                # Assumption inputs
+                with gr.Row():
+
+                    wacc_input = gr.Number(
+                        label="Base WACC",
+                        value=0.08
+                    )
+
+                    terminal_growth_input = gr.Number(
+                        label="Base Terminal Growth",
+                        value=0.03
+                    )
+
+                with gr.Accordion(
+                    "Sensitivity Ranges",
+                    open=True
+                ):
+
+                    with gr.Row():
+
+                        wacc_min_input = gr.Number(
+                            label="Minimum WACC",
+                            value=0.06
+                        )
+
+                        wacc_max_input = gr.Number(
+                            label="Maximum WACC",
+                            value=0.12
+                        )
+
+                        growth_min_input = gr.Number(
+                            label="Minimum Terminal Growth",
+                            value=0.01
+                        )
+
+                        growth_max_input = gr.Number(
+                            label="Maximum Terminal Growth",
+                            value=0.05
+                        )
+
+                    with gr.Row():
+
+                        revenue_min_input = gr.Number(
+                            label="Minimum Revenue Growth",
+                            value=0.02
+                        )
+
+                        revenue_max_input = gr.Number(
+                            label="Maximum Revenue Growth",
+                            value=0.12
+                        )
+
+                        margin_min_input = gr.Number(
+                            label="Minimum Operating Margin",
+                            value=0.10
+                        )
+
+                        margin_max_input = gr.Number(
+                            label="Maximum Operating Margin",
+                            value=0.30
+                        )
+
+                run_sensitivity_btn = gr.Button(
+                    "Run Sensitivity Analysis",
+                    variant="primary"
+                )
+
+                # WACC vs Growth
+                gr.Markdown("### 1. WACC vs Terminal Growth")
+
+                ev_wacc_plot = gr.Plot(
+                    label="Enterprise Value"
+                )
+
+                price_wacc_plot = gr.Plot(
+                    label="Intrinsic Value Per Share"
+                )
+
+                # Revenue Growth vs Margin
+                gr.Markdown(
+                    "### 2. Revenue Growth vs Operating Margin"
+                )
+
+                ev_growth_plot = gr.Plot(
+                    label="Enterprise Value"
+                )
+
+                price_growth_plot = gr.Plot(
+                    label="Intrinsic Value Per Share"
+                )
+                run_sensitivity_btn.click(
+                    fn=run_sensitivity_ui,
+                    inputs=[
+                        current,
+                        sensitivity_state,
+                        wacc_input,
+                        terminal_growth_input,
+                        wacc_min_input,
+                        wacc_max_input,
+                        growth_min_input,
+                        growth_max_input,
+                        revenue_min_input,
+                        revenue_max_input,
+                        margin_min_input,
+                        margin_max_input,
+                    ],
+                    outputs=[
+                        ev_wacc_plot,
+                        price_wacc_plot,
+                        ev_growth_plot,
+                        price_growth_plot,
+                    ],
+                )
 
     # ================================================================
     # Load first ticker
@@ -633,11 +966,11 @@ with gr.Blocks(title="Stock Dashboard") as demo:
         tickers = values or []
 
         if not tickers:
-            return None, 0, "", [], pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), None
+            return None, 0, "", [], pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), None, None
 
         ticker = tickers[0]
         plot = create_charts(ticker)
-        ratio_data, valuation_data, idf, bdf, cdf = get_ratios(ticker)
+        ratio_data, valuation_data, idf, bdf, cdf, sensitivity_data = get_ratios(ticker)
         logger.info("df1 type:", type(idf))
         logger.info("df1 columns:", idf.columns.tolist())
         logger.info(idf.head())
@@ -658,6 +991,7 @@ with gr.Blocks(title="Stock Dashboard") as demo:
             bdf,
             cdf,
             ai_notes,
+            sensitivity_data,
         )
 
     load.click(
@@ -674,6 +1008,7 @@ with gr.Blocks(title="Stock Dashboard") as demo:
             bdf,
             cdf,
             ai_notes,
+            sensitivity_state,
         ]
     )
 
@@ -692,7 +1027,8 @@ with gr.Blocks(title="Stock Dashboard") as demo:
             idf,
             bdf,
             cdf,
-            ai_notes
+            ai_notes,
+            sensitivity_state,
         ]
     )
 
@@ -711,7 +1047,8 @@ with gr.Blocks(title="Stock Dashboard") as demo:
             idf,
             bdf,
             cdf,
-            ai_notes
+            ai_notes,
+            sensitivity_state,
         ]
     )
 
