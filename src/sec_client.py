@@ -4,12 +4,13 @@ import pandas as pd
 import requests
 from dotenv import load_dotenv
 from edgar import Company, set_identity
+from edgar.xbrl import XBRLS
 from io import StringIO
 
 #from src.facts_xbrl_parser import facts_df_normalize
-#from src.financial_model import forecast_income_stmt
+from src.financial_model import forecast_income_stmt, forecast_balancesheet_stmt
 
-from src.build_financial_statements import BALANCE_SHEET_CONCEPTS, INCOME_STATEMENT_CONCEPTS, CASH_FLOW_CONCEPTS, build_financial_statement
+from src.build_financial_statements import BALANCE_SHEET_CONCEPTS, INCOME_STATEMENT_CONCEPTS, CASH_FLOW_CONCEPTS, build_financial_statement,build_xbrl_financial_statement
 from src.facts_xbrl_parser import FACT_CONCEPT_MAP
 from utils.logging import logger
 
@@ -87,14 +88,18 @@ def classify_concept(concept):
         "COGS",
         "SGA",
         "SellingGeneralAndAdministrativeExpense",
+        "GeneralAndAdministrativeExpense",
         "CostOfRevenue",
         "CostOfGoods",
         "GrossProfit",
         "OperatingIncome",
+        "OperatingIncomeLoss",
         "OperatingExpenses",
+        "TotalOperatingExpenses",
         "InterestExpense",
         "IncomeLoss",
         "NetIncome",
+        "NetIncomeToCommonShareholders",
         "EarningsPerShare",
         "SharesOutstanding"
     ]
@@ -210,7 +215,7 @@ def facts_download_from_sec(ticker, years=5):
     # ---------------------------------------------------------
     for concept_name, concept_data in us_gaap.items():
         #logger.info("----Concept_name::", concept_name)
-        logger.info(f"----Concept_name::: {concept_name}")
+        logger.info(f"----Concept_name:::{ticker}_{concept_name}")
         units = concept_data.get("units", {})
 
         for values in units.values():
@@ -266,6 +271,64 @@ def facts_download_from_sec(ticker, years=5):
         "income_statement": isdf,
         "cash_flow": csdf
     }
+
+def edgar_get_facts(ticker):
+
+    company = Company(ticker)
+
+    # Get historical company facts
+    facts = company.get_facts()
+
+    # Historical income statement
+    income = facts.income_statement()
+
+    # Historical balance sheet
+    balance = facts.balance_sheet()
+
+    # Historical cash flow statement
+    cashflow = facts.cash_flow_statement()
+
+    # Convert to Pandas
+    income_df = income.to_dataframe()
+    balance_df = balance.to_dataframe()
+    cashflow_df = cashflow.to_dataframe()
+
+    print(income_df)
+    print(balance_df)
+    print(cashflow_df)
+
+def edgar_xbrl_filings(ticker):
+
+    company = Company(ticker)
+
+    # Get five annual 10-K filings
+    filings = company.get_filings(
+        form="10-K",
+        amendments=False
+    ).head(5)
+
+    # Combine XBRL data from the filings
+    xbrls = XBRLS.from_filings(filings)
+
+    # Extract statements
+    statements = xbrls.statements
+
+    income = statements.income_statement()
+    balance = statements.balance_sheet()
+    cashflow = statements.cash_flow_statement()
+
+    # Convert to DataFrames
+    income_df = income.to_dataframe()
+    income_df['concept'] = income_df['concept'].str.replace('^us-gaap_', '', regex=True)
+    balance_df = balance.to_dataframe()
+    balance_df['concept'] = balance_df['concept'].str.replace('^us-gaap_', '', regex=True)
+    cashflow_df = cashflow.to_dataframe()
+    cashflow_df['concept'] = cashflow_df['concept'].str.replace('^us-gaap_', '', regex=True)
+
+    print(income_df.columns)
+    #print(balance_df.columns)
+    #print(cashflow_df.columns)
+    return income_df, balance_df, cashflow_df
 
 def read_from_file(file_name):
     bs_df = pd.read_excel(file_name)
@@ -356,50 +419,93 @@ if __name__ == "__main__":
     logger.info(sp_500.head(10))
     logger.info("--------------------------------------")
     """
-    ticker_list = ["NCLH"]
+    ticker_list = ["DIS"]
+    fin_ret=1
     for ticker in ticker_list:
-        stmts=facts_download_from_sec(ticker)
-        logger.info("-------------",stmts['balance_sheet'].to_json())
-        with open(f"./data/{ticker}_bs.json", "w", encoding="utf-8") as f:
-            json.dump(stmts['balance_sheet'].to_json(), f, indent=2)
-        with open(f"./data/{ticker}_is.json", "w", encoding="utf-8") as f:
-            json.dump(stmts['income_statement'].to_json(), f, indent=2)
-        with open(f"./data/{ticker}_cs.json", "w", encoding="utf-8") as f:
-            json.dump(stmts['cash_flow'].to_json(), f, indent=2)
-       # read_from_file(ticker+"cs.xlsx")
-        bs_df = stmts['balance_sheet']
-        is_df = stmts['income_statement']
-        logger.info(is_df.columns.tolist())
-        logger.info(is_df.head().to_string())
-        cs_df = stmts['cash_flow']
-        #isdf = fact_build_incomestatement_sheet(is_df)
-        bs_statement = build_financial_statement(
-                        facts_df=bs_df,
-                        statement_type="balance_sheet",
-                        required_concepts=BALANCE_SHEET_CONCEPTS,
-                        concept_map=FACT_CONCEPT_MAP
-        )
-        income_statement = build_financial_statement(
-                        facts_df=is_df,
-                        statement_type="income_statement",
-                        required_concepts=INCOME_STATEMENT_CONCEPTS,
-                        concept_map=FACT_CONCEPT_MAP
-        )
-        cf_statement = build_financial_statement(
-                        facts_df=cs_df,
-                        statement_type="cash_flow",
-                        required_concepts=CASH_FLOW_CONCEPTS,
-                        concept_map=FACT_CONCEPT_MAP
-        )
-        logger.info("----------------------------------------------------")
-        logger.info(type(income_statement.data))
-        logger.info(income_statement.data.columns.tolist())
-        logger.info(income_statement.data.head().to_string())
-        logger.info("----------------------------------------------------")
-        logger.info(type(bs_statement.data))
-        logger.info(bs_statement.data.columns.tolist())
-        logger.info(bs_statement.data.head().to_string())
-        # logger.info(bs_statement.data.loc["PropertyPlantEquipment"])
-        # isf_df, _avg_int_rate = forecast_income_stmt(income_statement, bs_statement, cf_statement)
-        # logger.info(isf_df.data.head().to_string())
-        #facts_df_normalize(bsdf)
+
+        if fin_ret == 1:
+            is_df, bs_df, cs_df = edgar_xbrl_filings(ticker)
+            all_facts = pd.concat(
+                [
+                    bs_df,
+                    cs_df
+                ],
+                ignore_index=True
+            )
+            bs_statement = build_xbrl_financial_statement(
+                            df=bs_df,
+                            statement_type="balance_sheet",
+                            required_concepts=BALANCE_SHEET_CONCEPTS,
+                            concept_map=FACT_CONCEPT_MAP
+            )
+            print(bs_statement.data.columns)
+            print(bs_statement.data)
+            income_statement = build_xbrl_financial_statement(
+                            df=is_df,
+                            statement_type="income_statement",
+                            required_concepts=INCOME_STATEMENT_CONCEPTS,
+                            concept_map=FACT_CONCEPT_MAP
+            )
+            cf_statement = build_xbrl_financial_statement(
+                            df=all_facts,
+                            statement_type="cash_flow",
+                            required_concepts=CASH_FLOW_CONCEPTS,
+                            concept_map=FACT_CONCEPT_MAP
+            )
+            print(income_statement.data.columns)
+            print(income_statement.data)
+            isf_df, _avg_int_rate = forecast_income_stmt(income_statement, bs_statement, cf_statement)
+            bsf_df=forecast_balancesheet_stmt(bs_statement, income_statement, isf_df)
+            print(isf_df.columns.tolist())
+            print(isf_df)
+            print("------------------------------------------------")
+            print(bsf_df.columns.tolist())
+            print(bsf_df)
+        else:
+            stmts=facts_download_from_sec(ticker)
+            logger.info("-------------",stmts['balance_sheet'].to_json())
+            with open(f"./data/{ticker}_bs.json", "w", encoding="utf-8") as f:
+                json.dump(stmts['balance_sheet'].to_json(), f, indent=2)
+            with open(f"./data/{ticker}_is.json", "w", encoding="utf-8") as f:
+                json.dump(stmts['income_statement'].to_json(), f, indent=2)
+            with open(f"./data/{ticker}_cs.json", "w", encoding="utf-8") as f:
+                json.dump(stmts['cash_flow'].to_json(), f, indent=2)
+        # read_from_file(ticker+"cs.xlsx")
+            bs_df = stmts['balance_sheet']
+            is_df = stmts['income_statement']
+            print(is_df.columns.tolist())
+            print(is_df.head(1700).to_string())
+            cs_df = stmts['cash_flow']
+            #isdf = fact_build_incomestatement_sheet(is_df)
+            # bs_statement = build_financial_statement(
+            #                 facts_df=bs_df,
+            #                 statement_type="balance_sheet",
+            #                 required_concepts=BALANCE_SHEET_CONCEPTS,
+            #                 concept_map=FACT_CONCEPT_MAP
+            # )
+            income_statement = build_financial_statement(
+                            facts_df=is_df,
+                            statement_type="income_statement",
+                            required_concepts=INCOME_STATEMENT_CONCEPTS,
+                            concept_map=FACT_CONCEPT_MAP
+            )
+            # cf_statement = build_financial_statement(
+            #                 facts_df=cs_df,
+            #                 statement_type="cash_flow",
+            #                 required_concepts=CASH_FLOW_CONCEPTS,
+            #                 concept_map=FACT_CONCEPT_MAP
+            # )
+            # logger.info("----------------------------------------------------")
+            # logger.info(type(income_statement.data))
+            # logger.info(income_statement.data.columns.tolist())
+            # logger.info(income_statement.data.head().to_string())
+            # logger.info("----------------------------------------------------")
+            # logger.info(type(bs_statement.data))
+            # logger.info(bs_statement.data.columns.tolist())
+            # logger.info(bs_statement.data.head().to_string())
+            print(income_statement.data.columns)
+            print(income_statement.data)
+            # logger.info(bs_statement.data.loc["PropertyPlantEquipment"])
+            # isf_df, _avg_int_rate = forecast_income_stmt(income_statement, bs_statement, cf_statement)
+            print(is_df.data.head().to_string())
+            #facts_df_normalize(bsdf)

@@ -7,6 +7,7 @@ from src.build_financial_statements import (
     CASH_FLOW_CONCEPTS,
     INCOME_STATEMENT_CONCEPTS,
     build_financial_statement,
+    build_xbrl_financial_statement,
 )
 from src.facts_xbrl_parser import FACT_CONCEPT_MAP
 from src.financial_model import (
@@ -19,7 +20,7 @@ from src.findf_agent import create_financial_agent
 from src.charts import create_charts
 from src.rag_app import analyze_stock, run_rag_pipeline
 from src.ratios import MMR_FETCH_K, MMR_LAMBDA, RETRIEVAL_K, calculate_ratios
-from src.sec_client import facts_download_from_sec, get_sp500_tickers
+from src.sec_client import facts_download_from_sec, get_sp500_tickers, edgar_xbrl_filings
 from src.valuation import (
     calculate_dcf,
     calculate_fcff,
@@ -358,9 +359,18 @@ def get_ratios(ticker):
     #bs_df = facts_df_normalize(stmts['balance_sheet'])
     #is_df = facts_df_normalize(stmts['income_statement'])
     # cs_df = facts_df_normalize(stmts['cash_flow'])
+
     bs_df = stmts['balance_sheet']
     is_df = stmts['income_statement']
     stmts['cash_flow']
+    # is_df, bs_df, cs_df = edgar_xbrl_filings(ticker)
+    # all_facts = pd.concat(
+    #             [
+    #                 bs_df,
+    #                 cs_df
+    #             ],
+    #             ignore_index=True
+    #         )
     all_facts = pd.concat(
         [
             stmts["balance_sheet"],

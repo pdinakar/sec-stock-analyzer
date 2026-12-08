@@ -65,8 +65,34 @@ def forecast_income_stmt(isdf, bsdf, csdf,revenue_growth_override=None, operatin
     avg_capex_pct = capex_pct_sales.dropna().tail(5).mean()
     avg_capex_pct = .01
     forecast['CapEx'] = (forecast["Revenue"] * avg_capex_pct)
-    ppe = bsdf.data.loc["PropertyPlantEquipment"]
 
+    # Derive historical COGS if missing
+    if "COGS" not in isdf.data.index:
+        isdf.data.loc["COGS"] = np.nan
+
+    historical_cogs = isdf.data.loc["COGS"].astype(float)
+
+    if "GrossProfit" in isdf.data.index:
+        gross_profit = isdf.data.loc["GrossProfit"].astype(float)
+
+        derived_cogs = revenue - gross_profit
+
+        # Use reported COGS where available.
+        # Fill missing COGS using Revenue - Gross Profit.
+        isdf.data.loc["COGS"] = historical_cogs.combine_first(
+            derived_cogs
+        )
+
+    if "GrossProfit" not in isdf.data.index:
+        isdf.data.loc["GrossProfit"] = np.nan
+
+    isdf.data.loc["GrossProfit"] = (
+        isdf.data.loc["GrossProfit"].combine_first(
+            revenue - isdf.data.loc["COGS"]
+        )
+    )
+
+    ppe = bsdf.data.loc["PropertyPlantEquipment"]
     logger.info("PPE:")
     logger.info(ppe)
     logger.info("Type:", type(ppe))
@@ -106,28 +132,50 @@ def forecast_income_stmt(isdf, bsdf, csdf,revenue_growth_override=None, operatin
         beginning_ppe = ending_ppe
     
     lt_debt = bsdf.data.loc["LongTermDebt"]
-    beginning_debt = lt_debt.dropna().iloc[-1]
-    avg_debt = lt_debt.mean()
+    if lt_debt is None or lt_debt.dropna().empty:
+        beginning_debt = 0.0
+        interest_rate=0.03
+        avg_interest_rate=0.03
+    else:
+        beginning_debt = lt_debt.dropna().iloc[-1]
+        avg_debt = lt_debt.mean()
 
-    interest_rate = (isdf.data.loc["InterestExpense"] / avg_debt).replace([np.inf, -np.inf], np.nan)
+        interest_rate = (isdf.data.loc["InterestExpense"] / avg_debt).replace([np.inf, -np.inf], np.nan)
 
-    avg_interest_rate = interest_rate.mean()
+        avg_interest_rate = interest_rate.mean()
 
-    for year in forecast.index:
-        logger.info("YR::", year)
-        interest_rate = avg_interest_rate
-
-        forecast.loc[year, "InterestExpense"] = (beginning_debt * interest_rate)
+        for year in forecast.index:
+            logger.info("YR::", year)
+            interest_rate = avg_interest_rate
+            forecast.loc[year, "InterestExpense"] = (beginning_debt * interest_rate)
 
     # Update debt for next year if you have a debt schedule
     #beginning_debt = forecast.loc[year, "LongTermDebt"]
 
-    common_size = isdf.data.div(isdf.data.loc["Sales"], axis=1)
-    common_size = common_size.replace([np.inf, -np.inf], np.nan)
-    #operating_pct = common_size.drop(index=["Depreciation", "InterestExpense"], errors="ignore")
+    common_size = isdf.data.div(revenue, axis=1)
+
+    common_size = common_size.replace(
+        [np.inf, -np.inf], np.nan
+    )
+
     common_size["Average"] = common_size.mean(axis=1)
+
     cogs_pct = common_size.loc["COGS", "Average"]
     sga_pct = common_size.loc["SGA", "Average"]
+
+    gross_margin = (
+        isdf.data.loc["GrossProfit"] / revenue
+    ).replace([np.inf, -np.inf], np.nan)
+
+    avg_gross_margin = gross_margin.dropna().tail(5).mean()
+    
+    # common_size = isdf.data.div(isdf.data.loc["Sales"], axis=1)
+    # common_size = common_size.replace([np.inf, -np.inf], np.nan)
+    # #operating_pct = common_size.drop(index=["Depreciation", "InterestExpense"], errors="ignore")
+    # common_size["Average"] = common_size.mean(axis=1)
+    # cogs_pct = common_size.loc["COGS", "Average"]
+    # sga_pct = common_size.loc["SGA", "Average"]
+
     if pd.isna(cogs_pct):
         cogs_pct = DEFAULT_COGS_PCT
 
@@ -151,10 +199,25 @@ def forecast_income_stmt(isdf, bsdf, csdf,revenue_growth_override=None, operatin
 
     #operating_margin = (isdf.data.loc["OperatingIncome"] / isdf.data.loc["Sales"]).replace([np.inf, -np.inf], np.nan).dropna()
     #avg_operating_margin = operating_margin.mean()
-    forecast["COGS"] = (forecast["Revenue"] * cogs_pct )
-    forecast["SGA"] = (forecast["Revenue"] * sga_pct)
+    # forecast["COGS"] = (forecast["Revenue"] * cogs_pct )
+    # forecast["SGA"] = (forecast["Revenue"] * sga_pct)
     
-    forecast["GrossProfit"] = (forecast["Revenue"] - forecast["COGS"] )
+    # forecast["GrossProfit"] = (forecast["Revenue"] - forecast["COGS"] )
+    
+    # Forecast Gross Profit using historical gross margin
+    forecast["GrossProfit"] = (
+        forecast["Revenue"] * avg_gross_margin
+    )
+
+    # Derive forecast COGS
+    forecast["COGS"] = (
+        forecast["Revenue"] - forecast["GrossProfit"]
+    )
+
+    # Forecast SG&A
+    forecast["SGA"] = (
+        forecast["Revenue"] * sga_pct
+    )
     #forecast["Depreciation"] = (forecast["PropertyPlantEquipment"] * depreciation_rate)
     forecast["OperatingIncome"] = (forecast["GrossProfit"] - forecast["SGA"] - forecast["Depreciation"])
     forecast["EBIT"] = (forecast["GrossProfit"] - forecast["SGA"] - forecast["Depreciation"])

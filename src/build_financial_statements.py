@@ -87,6 +87,68 @@ def normalize_concept(concept):
     """Allow concepts with or without the us-gaap_ prefix."""
     return str(concept).replace("us-gaap_", "")
 
+def build_xbrl_financial_statement(
+    facts_df,
+    statement_type,
+    required_concepts,
+    concept_map,
+    num_years=5):
+
+    df = facts_df.copy()
+    # 1. Drop unwanted columns
+    df = df.drop(
+        columns=["preferred_sign", "label", "standard_concept"]
+    )
+
+    # 2. Rename date columns to year only
+    df = df.rename(
+        columns={
+            col: col[:4]
+            for col in df.columns
+            if col != "concept"
+        }
+    )
+
+    # 3. Sort year columns in descending order
+    years = sorted(
+        [col for col in df.columns if col != "concept"],
+        reverse=False
+    )
+
+    # 4. Reorder columns
+    df = df[["concept"] + years]
+
+        # Build output
+    print("--Required Concepts-------")
+    print(required_concepts)
+    result = pd.DataFrame(
+        index=required_concepts,
+        columns=years,
+        dtype="float64"
+    )
+
+    # Reverse mapping: XBRL concept -> required concept
+    reverse_mapping = {
+        xbrl_concept: required_concept
+        for required_concept, xbrl_concepts in concept_map.items()
+        for xbrl_concept in xbrl_concepts
+    }
+    # Keep only matching rows
+    df = df[df["concept"].isin(reverse_mapping)].copy()
+    # Rename matching concepts
+    df["concept"] = df["concept"].map(reverse_mapping)
+    # Replace matching concepts, retaining all rows
+    #df["concept"] = df["concept"].replace(reverse_mapping)
+    print(df.columns)
+    print(df.head(20).to_string())
+    df = df.set_index("concept")
+    # Ensure all required concepts are present
+    df = df[~df.index.duplicated(keep='first')].reindex(required_concepts)
+    #df = df[~df.index.duplicated(keep='first')].reindex(concept_map.keys())
+    #df = df.reindex(concept_map.keys())
+    #df = df.reset_index(drop=True)
+    print("-------XBRL_CONC::",df.columns)
+    return FinStmt(data=df)
 
 def build_financial_statement(
     facts_df,

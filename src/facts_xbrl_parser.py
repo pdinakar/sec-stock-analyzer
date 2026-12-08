@@ -101,9 +101,14 @@ FACT_CONCEPT_MAP = {
         "OtherCostOfOperatingRevenue"
     ],
 
+    "GrossProfit":[
+        "GrossProfit",
+    ],
+
     "SGA":[
         "SellingGeneralAndAdministrativeExpense",
         "SellingAndMarketingExpense",
+        "GeneralAndAdministrativeExpense",
     ],
 
     "Depreciation":[
